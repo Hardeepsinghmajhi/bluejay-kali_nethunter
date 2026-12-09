@@ -1,0 +1,64 @@
+name: Build Pixel 6a 90Hz NetHunter Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Maximize runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo apt-get update
+          sudo apt-get install -y git curl python3 rsync bc bison flex libssl-dev zip unzip cpio
+
+      - name: Checkout fork with patch_90hz.py
+        uses: actions/checkout@v4
+
+      - name: Install Google repo tool
+        run: |
+          mkdir -p ~/bin
+          curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+          chmod a+x ~/bin/repo
+          echo "$HOME/bin" >> $GITHUB_PATH
+
+      - name: Sync Pixel 6a 6.1 Kernel Source
+        run: |
+          mkdir -p ~/kernel_src
+          cd ~/kernel_src
+          git config --global user.name "Builder"
+          git config --global user.email "builder@example.com"
+          repo init -u https://android.googlesource.com/kernel/manifest -b android-gs-bluejay-6.1-android16 --depth=1
+          repo sync -c --no-tags -j$(nproc)
+
+      - name: Apply 90Hz Panel Driver Patch & NetHunter Configs
+        run: |
+          cd ~/kernel_src
+          python3 "$GITHUB_WORKSPACE/patch_90hz.py"
+          cat << 'EOF' >> private/devices/google/bluejay/bluejay_gki.fragment
+          CONFIG_USB_NET_DRIVERS=y
+          CONFIG_ATH9K_HTC=m
+          CONFIG_RTL8XXXU=m
+          CONFIG_RTL8187=m
+          CONFIG_RT2800USB=m
+          CONFIG_MAC80211_MESH=y
+          CONFIG_CFG80211_WEXT=y
+          CONFIG_USB_CONFIGFS_F_HID=y
+          CONFIG_UHID=y
+          EOF
+
+      - name: Build Pixel 6a Kernel & Vendor DLKM Modules
+        run: |
+          cd ~/kernel_src
+          tools/bazel run //private/devices/google/bluejay:kleaf_bluejay_dist -- --dist_dir=$GITHUB_WORKSPACE/out_dist
+
+      - name: Upload Compiled 90Hz Images
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel6a-90hz-nethunter-images
+          path: |
+            out_dist/boot.img
+            out_dist/dtbo.img
+            out_dist/vendor_boot.img
+            out_dist/vendor_dlkm.img
