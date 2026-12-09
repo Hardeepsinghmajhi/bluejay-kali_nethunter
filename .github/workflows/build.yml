@@ -51,7 +51,24 @@ jobs:
       - name: Build Pixel 6a Kernel & Vendor DLKM Modules
         run: |
           cd ~/kernel_src
-          tools/bazel run --use_prebuilt_gki=false //private/devices/google/bluejay:gs101_bluejay_dist -- --dist_dir=$GITHUB_WORKSPACE/out_dist
+          python3 - << 'PY'
+          import pathlib
+
+          # Stub out all dead androidbuildinternal.googleapis.com downloads in Kleaf
+          dl = pathlib.Path("build/kernel/kleaf/download_repo.bzl")
+          txt = dl.read_text()
+          target = "def _download_artifact_repo_impl(repository_ctx):"
+          stub = '''def _download_artifact_repo_impl(repository_ctx):
+              fname = repository_ctx.attr.target_file_name or repository_ctx.name.split("_")[-1]
+              repository_ctx.file("file/" + fname, "")
+              repository_ctx.file("file/BUILD.bazel", 'exports_files(["' + fname + '"])')
+              return
+          def _unused_orig_impl(repository_ctx):'''
+          assert target in txt, "download_repo.bzl signature changed"
+          dl.write_text(txt.replace(target, stub, 1))
+          print("Successfully stubbed external prebuilt downloads in download_repo.bzl")
+          PY
+          tools/bazel run //private/devices/google/bluejay:gs101_bluejay_dist -- --dist_dir=$GITHUB_WORKSPACE/out_dist
 
       - name: Upload Compiled 90Hz Images
         uses: actions/upload-artifact@v4
