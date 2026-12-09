@@ -1,4 +1,4 @@
-name: Build Pixel 6a 90Hz NetHunter Kernel (LineageOS 23.2)
+name: Build Pixel 6a 90Hz NetHunter Kernel (LineageOS)
 
 on:
   workflow_dispatch:
@@ -23,27 +23,19 @@ jobs:
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
 
-      - name: Sync LineageOS 23.2 Pixel 6a Kernel Tree
+      - name: Sync LineageOS Pixel 6a Kernel Source
         run: |
-          mkdir -p ~/kernel_src/.repo/local_manifests
+          mkdir -p ~/kernel_src
           cd ~/kernel_src
           git config --global user.name "Builder"
           git config --global user.email "builder@example.com"
 
-          # Initialize minimal AOSP kernel build tools & toolchains without broken prebuilt GKI fetches
-          repo init -u https://android.googlesource.com/kernel/manifest -b common-android14-6.1 --depth=1
+          # Auto-detect the latest LineageOS branch on android_kernel_google_gs101 (e.g., lineage-23.0 or lineage-22.2)
+          LOS_BRANCH=$(git ls-remote --heads https://github.com/LineageOS/android_kernel_google_gs101.git 'refs/heads/lineage-*' \
+            | awk '{print $2}' | sed 's|refs/heads/||' | sort -V | tail -n 1)
+          echo "Detected LineageOS gs101 branch: $LOS_BRANCH"
 
-          # Overlay LineageOS 23.2 gs101 / bluejay kernel & modules
-          cat << 'EOF' > .repo/local_manifests/lineage_bluejay.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <remote name="lineage" fetch="https://github.com/LineageOS/" />
-            <remove-project name="kernel/common" />
-            <project path="aosp" name="android_kernel_google_gs101" remote="lineage" revision="lineage-23.2" clone-depth="1" />
-            <project path="private/google-modules/soc/gs" name="android_kernel_google_gs101-modules" remote="lineage" revision="lineage-23.2" clone-depth="1" />
-          </manifest>
-          EOF
-
+          repo init -u https://github.com/LineageOS/android_kernel_google_gs101.git -b "$LOS_BRANCH" --depth=1
           repo sync -c --no-tags -j$(nproc)
 
       - name: Apply 90Hz Panel Driver Patch & NetHunter Configs
@@ -51,8 +43,7 @@ jobs:
           cd ~/kernel_src
           python3 "$GITHUB_WORKSPACE/patch_90hz.py"
 
-          # Locate the bluejay defconfig or fragment in the LineageOS tree and append NetHunter flags
-          CFG_FILE=$(find aosp private -name "bluejay_gki.fragment" -o -name "bluejay_defconfig" | head -n 1)
+          CFG_FILE=$(find . -maxdepth 6 \( -name "bluejay_gki.fragment" -o -name "bluejay_defconfig" \) | head -n 1)
           echo "Appending NetHunter configs to: $CFG_FILE"
           cat << 'EOF' >> "$CFG_FILE"
           CONFIG_USB_NET_DRIVERS=y
@@ -66,7 +57,7 @@ jobs:
           CONFIG_UHID=y
           EOF
 
-      - name: Build LineageOS 23.2 Pixel 6a Kernel & Modules
+      - name: Build LineageOS Pixel 6a Kernel & Modules
         run: |
           cd ~/kernel_src
           BUILD_SCRIPT=$(find . -maxdepth 5 -name "build_bluejay.sh" | head -n 1)
@@ -74,14 +65,15 @@ jobs:
             echo "Running LineageOS build script: $BUILD_SCRIPT"
             DIST_DIR="$GITHUB_WORKSPACE/out_dist" bash "$BUILD_SCRIPT"
           else
-            echo "Running Kleaf build from LineageOS tree"
-            tools/bazel run //private/devices/google/bluejay:gs101_bluejay_dist -- --dist_dir="$GITHUB_WORKSPACE/out_dist"
+            DIST_TARGET=$(tools/bazel query 'kind(".*dist.*", //private/devices/google/bluejay:*)' | head -n 1)
+            echo "Running Kleaf dist target: $DIST_TARGET"
+            tools/bazel run "$DIST_TARGET" -- --dist_dir="$GITHUB_WORKSPACE/out_dist"
           fi
 
       - name: Upload Compiled 90Hz Images
         uses: actions/upload-artifact@v4
         with:
-          name: pixel6a-lineage23.2-90hz-nethunter
+          name: pixel6a-lineage-90hz-nethunter
           path: |
             out_dist/boot.img
             out_dist/dtbo.img
