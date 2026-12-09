@@ -54,12 +54,11 @@ jobs:
           python3 - << 'PY'
           import pathlib
 
-          # Stub out all dead androidbuildinternal.googleapis.com downloads in Kleaf
           dl = pathlib.Path("build/kernel/kleaf/download_repo.bzl")
           txt = dl.read_text()
           target = "def _download_artifact_repo_impl(repository_ctx):"
           stub = '''def _download_artifact_repo_impl(repository_ctx):
-              fname = repository_ctx.attr.target_file_name or repository_ctx.name.split("_")[-1]
+              fname = repository_ctx.attr.local_filename or repository_ctx.name.split("_")[-1]
               repository_ctx.file("file/" + fname, "")
               repository_ctx.file("file/BUILD.bazel", 'exports_files(["' + fname + '"])')
               return
