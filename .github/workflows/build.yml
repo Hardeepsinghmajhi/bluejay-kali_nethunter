@@ -51,13 +51,7 @@ jobs:
       - name: Build Pixel 6a Kernel & Vendor DLKM Modules
         run: |
           cd ~/kernel_src
-          if [ -f private/devices/google/bluejay/build_bluejay.sh ]; then
-            DIST_DIR=$GITHUB_WORKSPACE/out_dist private/devices/google/bluejay/build_bluejay.sh
-          else
-            DIST_TARGET=$(tools/bazel query 'kind(".*dist.*", //private/devices/google/bluejay:*)' | head -n 1)
-            echo "Found Bazel dist target: $DIST_TARGET"
-            tools/bazel run "$DIST_TARGET" -- --dist_dir=$GITHUB_WORKSPACE/out_dist
-          fi
+          tools/bazel run --use_prebuilt_gki=false //private/devices/google/bluejay:gs101_bluejay_dist -- --dist_dir=$GITHUB_WORKSPACE/out_dist
 
       - name: Upload Compiled 90Hz Images
         uses: actions/upload-artifact@v4
