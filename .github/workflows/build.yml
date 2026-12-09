@@ -1,4 +1,4 @@
-name: Build Pixel 6a 90Hz NetHunter Kernel
+name: Build Pixel 6a 90Hz NetHunter Kernel (LineageOS 23.2)
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo apt-get update
-          sudo apt-get install -y git curl python3 rsync bc bison flex libssl-dev zip unzip cpio
+          sudo apt-get install -y git curl python3 rsync bc bison flex libssl-dev zip unzip cpio dwarves lz4
 
       - name: Checkout fork with patch_90hz.py
         uses: actions/checkout@v4
@@ -23,20 +23,38 @@ jobs:
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
 
-      - name: Sync Pixel 6a 6.1 Kernel Source
+      - name: Sync LineageOS 23.2 Pixel 6a Kernel Tree
         run: |
-          mkdir -p ~/kernel_src
+          mkdir -p ~/kernel_src/.repo/local_manifests
           cd ~/kernel_src
           git config --global user.name "Builder"
           git config --global user.email "builder@example.com"
-          repo init -u https://android.googlesource.com/kernel/manifest -b android-gs-bluejay-6.1-android16 --depth=1
+
+          # Initialize minimal AOSP kernel build tools & toolchains without broken prebuilt GKI fetches
+          repo init -u https://android.googlesource.com/kernel/manifest -b common-android14-6.1 --depth=1
+
+          # Overlay LineageOS 23.2 gs101 / bluejay kernel & modules
+          cat << 'EOF' > .repo/local_manifests/lineage_bluejay.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <remote name="lineage" fetch="https://github.com/LineageOS/" />
+            <remove-project name="kernel/common" />
+            <project path="aosp" name="android_kernel_google_gs101" remote="lineage" revision="lineage-23.2" clone-depth="1" />
+            <project path="private/google-modules/soc/gs" name="android_kernel_google_gs101-modules" remote="lineage" revision="lineage-23.2" clone-depth="1" />
+          </manifest>
+          EOF
+
           repo sync -c --no-tags -j$(nproc)
 
       - name: Apply 90Hz Panel Driver Patch & NetHunter Configs
         run: |
           cd ~/kernel_src
           python3 "$GITHUB_WORKSPACE/patch_90hz.py"
-          cat << 'EOF' >> private/devices/google/bluejay/bluejay_gki.fragment
+
+          # Locate the bluejay defconfig or fragment in the LineageOS tree and append NetHunter flags
+          CFG_FILE=$(find aosp private -name "bluejay_gki.fragment" -o -name "bluejay_defconfig" | head -n 1)
+          echo "Appending NetHunter configs to: $CFG_FILE"
+          cat << 'EOF' >> "$CFG_FILE"
           CONFIG_USB_NET_DRIVERS=y
           CONFIG_ATH9K_HTC=m
           CONFIG_RTL8XXXU=m
@@ -48,33 +66,25 @@ jobs:
           CONFIG_UHID=y
           EOF
 
-      - name: Build Pixel 6a Kernel & Vendor DLKM Modules
+      - name: Build LineageOS 23.2 Pixel 6a Kernel & Modules
         run: |
           cd ~/kernel_src
-          python3 - << 'PY'
-          import pathlib
-
-          dl = pathlib.Path("build/kernel/kleaf/download_repo.bzl")
-          txt = dl.read_text()
-          target = "def _download_artifact_repo_impl(repository_ctx):"
-          stub = '''def _download_artifact_repo_impl(repository_ctx):
-              fname = repository_ctx.attr.local_filename or repository_ctx.name.split("_")[-1]
-              repository_ctx.file("file/" + fname, "")
-              repository_ctx.file("file/BUILD.bazel", 'exports_files(["' + fname + '"])')
-              return
-          def _unused_orig_impl(repository_ctx):'''
-          assert target in txt, "download_repo.bzl signature changed"
-          dl.write_text(txt.replace(target, stub, 1))
-          print("Successfully stubbed external prebuilt downloads in download_repo.bzl")
-          PY
-          tools/bazel run //private/devices/google/bluejay:gs101_bluejay_dist -- --dist_dir=$GITHUB_WORKSPACE/out_dist
+          BUILD_SCRIPT=$(find . -maxdepth 5 -name "build_bluejay.sh" | head -n 1)
+          if [ -n "$BUILD_SCRIPT" ]; then
+            echo "Running LineageOS build script: $BUILD_SCRIPT"
+            DIST_DIR="$GITHUB_WORKSPACE/out_dist" bash "$BUILD_SCRIPT"
+          else
+            echo "Running Kleaf build from LineageOS tree"
+            tools/bazel run //private/devices/google/bluejay:gs101_bluejay_dist -- --dist_dir="$GITHUB_WORKSPACE/out_dist"
+          fi
 
       - name: Upload Compiled 90Hz Images
         uses: actions/upload-artifact@v4
         with:
-          name: pixel6a-90hz-nethunter-images
+          name: pixel6a-lineage23.2-90hz-nethunter
           path: |
             out_dist/boot.img
             out_dist/dtbo.img
             out_dist/vendor_boot.img
             out_dist/vendor_dlkm.img
+            
